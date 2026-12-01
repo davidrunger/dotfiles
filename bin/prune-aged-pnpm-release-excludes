@@ -1,0 +1,253 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Remove exact minimumReleaseAgeExclude versions once the release-age policy allows them.
+
+require 'json'
+require 'open3'
+require 'time'
+
+module PnpmReleaseAgeExclusionPruner
+  module_function
+
+  WORKSPACE_FILE = 'pnpm-workspace.yaml'
+  DEFAULT_MINIMUM_RELEASE_AGE = 1440.0
+  EXACT_VERSION_PATTERN = %r{
+    \A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)
+    (?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?
+    (?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z
+  }x
+
+  def command_output(*command)
+    stdout, stderr, status = Open3.capture3(*command)
+    [stdout.strip, stderr.strip, status.success?]
+  rescue Errno::ENOENT => error
+    [nil, error.message, false]
+  end
+
+  def config_value(name)
+    stdout, stderr, success = command_output('pnpm', 'config', 'get', name)
+    if success
+      stdout
+    else
+      warn("Could not read pnpm config #{name}: #{stderr}")
+      nil
+    end
+  end
+
+  def exact_version_entry(entry)
+    if entry.is_a?(String)
+      separator_index = entry.rindex('@')
+      if separator_index&.positive?
+        package_name = entry[...separator_index]
+        versions = entry[(separator_index + 1)..].split(/\s*\|\|\s*/, -1)
+
+        if (
+          !package_name.include?('*') && !versions.empty? &&
+            versions.all? { |version| EXACT_VERSION_PATTERN.match?(version) }
+        )
+          [package_name, versions]
+        end
+      end
+    end
+  end
+
+  def published_at(package_name, version)
+    # pnpm matches exact exclusions by version without SemVer build metadata.
+    registry_version = version.split('+', 2).first
+    stdout, stderr, success = command_output(
+      'pnpm',
+      'view',
+      '--json',
+      "#{package_name}@#{registry_version}",
+      'time',
+    )
+
+    if success
+      value =
+        begin
+          JSON.parse(stdout)
+        rescue JSON::ParserError
+          stdout
+        end
+      if value.is_a?(Hash)
+        value = value[registry_version] || value.dig('time', registry_version)
+      end
+
+      if value.is_a?(String) && !value.empty?
+        Time.iso8601(value)
+      else
+        warn("No publish time returned for #{package_name}@#{version}; keeping the exclusion.")
+        nil
+      end
+    else
+      warn(
+        "Could not read publish time for #{package_name}@#{version}; " \
+        "keeping the exclusion: #{stderr}",
+      )
+      nil
+    end
+  rescue ArgumentError => error
+    warn(
+      "Could not parse publish time for #{package_name}@#{version}; " \
+      "keeping the exclusion: #{error.message}",
+    )
+    nil
+  end
+
+  def workspace_exclusions
+    stdout, stderr, success = command_output(
+      'yq',
+      '-o=json',
+      '.minimumReleaseAgeExclude // []',
+      WORKSPACE_FILE,
+    )
+
+    if success
+      exclusions = JSON.parse(stdout)
+      if exclusions.is_a?(Array)
+        exclusions
+      else
+        warn('minimumReleaseAgeExclude is not a list; skipping age-based pruning.')
+        nil
+      end
+    else
+      warn("Could not read minimumReleaseAgeExclude; skipping age-based pruning: #{stderr}")
+      nil
+    end
+  end
+
+  def release_age_cutoff
+    minimum_release_age = config_value('minimumReleaseAge')
+    if minimum_release_age.nil?
+      warn('Could not determine minimumReleaseAge; skipping age-based pruning.')
+      nil
+    else
+      if minimum_release_age.empty? || minimum_release_age == 'undefined'
+        minimum_release_age = DEFAULT_MINIMUM_RELEASE_AGE
+      end
+      minimum_release_age_minutes = Float(minimum_release_age)
+      unless minimum_release_age_minutes.finite? && minimum_release_age_minutes >= 0
+        raise(ArgumentError)
+      end
+
+      reference_time = config_value('referenceTime')
+      if reference_time.nil?
+        warn('Could not determine referenceTime; skipping age-based pruning.')
+        nil
+      else
+        reference_time =
+          if reference_time.empty? || reference_time == 'undefined'
+            Time.now
+          else
+            Time.iso8601(reference_time)
+          end
+
+        reference_time - (minimum_release_age_minutes * 60)
+      end
+    end
+  rescue ArgumentError
+    warn('Could not parse minimumReleaseAge or referenceTime; skipping age-based pruning.')
+    nil
+  end
+
+  def update_entry(index, entry, replacement)
+    if replacement
+      system(
+        { 'AGED_RELEASE_EXCLUSION' => replacement },
+        'yq',
+        '-i',
+        ".minimumReleaseAgeExclude[#{index}] = strenv(AGED_RELEASE_EXCLUSION)",
+        WORKSPACE_FILE,
+      )
+    else
+      system('yq', '-i', "del(.minimumReleaseAgeExclude[#{index}])", WORKSPACE_FILE)
+    end.tap do |success|
+      unless success
+        abort("Could not update #{WORKSPACE_FILE}")
+      end
+      if replacement
+        puts("Pruned matured versions from minimumReleaseAgeExclude: #{entry} -> #{replacement}")
+      else
+        puts("Pruned matured minimumReleaseAgeExclude entry: #{entry}")
+      end
+    end
+  end
+
+  def delete_empty_exclusion_setting
+    has_setting, stderr, success = command_output(
+      'yq',
+      'has("minimumReleaseAgeExclude")',
+      WORKSPACE_FILE,
+    )
+    unless success
+      abort("Could not inspect #{WORKSPACE_FILE}: #{stderr}")
+    end
+
+    if has_setting == 'true'
+      success = system('yq', '-i', 'del(.minimumReleaseAgeExclude)', WORKSPACE_FILE)
+      unless success
+        abort("Could not update #{WORKSPACE_FILE}")
+      end
+    end
+  end
+
+  def run
+    unless File.file?(WORKSPACE_FILE)
+      warn("No #{WORKSPACE_FILE} in the current directory; skipping age-based exclusion pruning.")
+      exit(0)
+    end
+
+    exclusions = workspace_exclusions
+    if exclusions.nil?
+      exit(0)
+    end
+    if exclusions.empty?
+      delete_empty_exclusion_setting
+      exit(0)
+    end
+
+    cutoff = release_age_cutoff
+    if cutoff.nil?
+      exit(0)
+    end
+
+    publish_times = {}
+    changes = []
+    exclusions.each_with_index do |entry, index|
+      parsed_entry = exact_version_entry(entry)
+      unless parsed_entry
+        next
+      end
+
+      package_name, versions = parsed_entry
+      remaining_versions =
+        versions.select do |version|
+          cache_key = [package_name, version]
+          publish_time = publish_times[cache_key] ||= published_at(package_name, version)
+          publish_time.nil? || publish_time > cutoff
+        end
+      if remaining_versions.length == versions.length
+        next
+      end
+
+      replacement =
+        if remaining_versions.empty?
+          nil
+        else
+          "#{package_name}@#{remaining_versions.join(' || ')}"
+        end
+      changes << [index, entry, replacement]
+    end
+
+    changes.sort_by { |index, _, _| -index }.each do |index, entry, replacement|
+      update_entry(index, entry, replacement)
+    end
+
+    if changes.count { |_, _, replacement| replacement.nil? } == exclusions.length
+      delete_empty_exclusion_setting
+    end
+  end
+end
+
+PnpmReleaseAgeExclusionPruner.run

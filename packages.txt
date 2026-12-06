@@ -9,6 +9,7 @@ libimage-exiftool-perl
 libjemalloc-dev
 libssl-dev
 libyaml-dev
+mp3gain
 oathtool
 snapd
 systemd-sysv

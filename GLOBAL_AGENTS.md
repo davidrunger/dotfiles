@@ -10,6 +10,10 @@ Note: `GLOBAL_AGENTS.md` in `~/code/dotfiles` is the canonical global instructio
 - Default to American English. If the user requests another variety, confirm that it is intentional.
 - Preserve alphabetical ordering when it is clearly a list's organizing principle, and consider it for new lists.
 
+## Shared behavior and configuration
+
+- When two code paths must stay aligned, encode that relationship in code where practical, such as through a shared constant, helper, or other single source of truth. Use comments to explain the relationship or rationale, not as the only mechanism for keeping duplicated behavior or configuration in sync.
+
 ## Git workflow
 
 - Start new work on a dedicated branch from the latest `origin/main`; resume an existing task branch. Branch elsewhere only when explicitly directed. Typical setup:

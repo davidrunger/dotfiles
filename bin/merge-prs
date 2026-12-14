@@ -163,7 +163,7 @@ class GithubPrAutoMerger < CommandKit::Command
 
       if old_major.nil?
         'could not determine the version change from the title; review manually'
-      elsif old_major.to_i != new_major.to_i
+      elsif Integer(old_major, 10) != Integer(new_major, 10)
         "major version bump (#{old_major} -> #{new_major}); review manually"
       end
     end

@@ -7,6 +7,9 @@
 # are only merged and deployed when I am aware that they are being merged and
 # when I am hopefully somewhat available to deal with any resulting issues that
 # might arise as a result of deployment, etc.)
+#
+# PRs that bump a major version (or whose version change can't be determined
+# from the title) are not merged, so that they can be reviewed manually.
 
 require 'bundler/setup'
 require 'dotenv/load'
@@ -90,6 +93,10 @@ class GithubPrAutoMerger < CommandKit::Command
     include Helpers
     prepend Memoization
 
+    # Captures the major version numbers from titles like
+    # "Bump foo from v1.2.3-alpine to v2.0.0-alpine in /some_directory".
+    VERSION_CHANGE_REGEX = /\bfrom\s+v?(\d+)\S*\s+to\s+v?(\d+)/i
+
     def initialize(repo, client)
       @repo = repo
       @client = client
@@ -121,7 +128,10 @@ class GithubPrAutoMerger < CommandKit::Command
     end
 
     def merge_if_ready(pr)
-      if dependabot_rebasing?(pr)
+      if (reason = manual_review_reason(pr))
+        log("Not merging PR ##{pr.number} in #{@repo}: #{reason} - #{pr.title}".yellow)
+        false
+      elsif dependabot_rebasing?(pr)
         log("Dependabot is rebasing PR ##{pr.number} in #{@repo}. Skipping.".yellow)
         false
       elsif checks_completed_successfully?(pr) && merge_pr(pr)
@@ -145,6 +155,17 @@ class GithubPrAutoMerger < CommandKit::Command
       pr = @client.pull_request(repo_hash, pr.number)
 
       pr.body&.include?('Dependabot is rebasing this PR')
+    end
+
+    # Returns nil if the PR doesn't need manual review.
+    def manual_review_reason(pr)
+      old_major, new_major = pr.title.match(VERSION_CHANGE_REGEX)&.captures
+
+      if old_major.nil?
+        'could not determine the version change from the title; review manually'
+      elsif Integer(old_major, 10) != Integer(new_major, 10)
+        "major version bump (#{old_major} -> #{new_major}); review manually"
+      end
     end
 
     def checks_completed_successfully?(pr)

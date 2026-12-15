@@ -130,6 +130,7 @@ class GithubPrAutoMerger < CommandKit::Command
     def merge_if_ready(pr)
       if (reason = manual_review_reason(pr))
         log("Not merging PR ##{pr.number} in #{@repo}: #{reason} - #{pr.title}".yellow)
+        log("#{'Review here:'.magenta} #{pr.html_url}")
         false
       elsif dependabot_rebasing?(pr)
         log("Dependabot is rebasing PR ##{pr.number} in #{@repo}. Skipping.".yellow)
@@ -162,9 +163,9 @@ class GithubPrAutoMerger < CommandKit::Command
       old_major, new_major = pr.title.match(VERSION_CHANGE_REGEX)&.captures
 
       if old_major.nil?
-        'could not determine the version change from the title; review manually'
+        'could not determine the version change from the title'
       elsif Integer(old_major, 10) != Integer(new_major, 10)
-        "major version bump (#{old_major} -> #{new_major}); review manually"
+        "major version bump (#{old_major} -> #{new_major})"
       end
     end
 

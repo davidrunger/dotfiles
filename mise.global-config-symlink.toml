@@ -10,6 +10,6 @@ missing_tools = "always"
 compile = true
 
 [tools]
-node = "26.13.0"
+node = "26.15.1"
 python = "3.15.2"
 ruby = "4.0.10"

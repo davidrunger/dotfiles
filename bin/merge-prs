@@ -35,6 +35,11 @@ module Helpers
     puts(message)
   end
 
+  # OSC 8 hyperlink, so that the PR number is clickable in Kitty.
+  def pr_link(pr)
+    "\e]8;;#{pr.html_url}\e\\##{pr.number}\e]8;;\e\\"
+  end
+
   def repo_hash
     { repo: @repo, user: 'davidrunger' }
   end
@@ -129,11 +134,10 @@ class GithubPrAutoMerger < CommandKit::Command
 
     def merge_if_ready(pr)
       if (reason = manual_review_reason(pr))
-        log("Not merging PR ##{pr.number} in #{@repo}: #{reason} - #{pr.title}".yellow)
-        log("#{'Review here:'.magenta} #{pr.html_url}")
+        log("Not merging PR #{pr_link(pr)} in #{@repo}: #{reason} - #{pr.title}".yellow)
         false
       elsif dependabot_rebasing?(pr)
-        log("Dependabot is rebasing PR ##{pr.number} in #{@repo}. Skipping.".yellow)
+        log("Dependabot is rebasing PR #{pr_link(pr)} in #{@repo}. Skipping.".yellow)
         false
       elsif checks_completed_successfully?(pr) && merge_pr(pr)
         log_merged_pr(pr)
@@ -145,7 +149,7 @@ class GithubPrAutoMerger < CommandKit::Command
 
     def log_pr_merge_error(pr, error)
       error_message =
-        "Failed to merge PR ##{pr.number} in #{@repo}: #{error.class}: #{error.message}"
+        "Failed to merge PR #{pr_link(pr)} in #{@repo}: #{error.class}: #{error.message}"
       puts(error_message.red)
     end
 
@@ -176,10 +180,10 @@ class GithubPrAutoMerger < CommandKit::Command
     def merge_pr(pr)
       # Re-check immediately before merge in case Dependabot started rebasing
       if dependabot_rebasing?(pr)
-        log("Dependabot started rebasing PR ##{pr.number} in #{@repo}. Skipping.".yellow)
+        log("Dependabot started rebasing PR #{pr_link(pr)} in #{@repo}. Skipping.".yellow)
         false
       else
-        log("Merging PR ##{pr.number} in #{@repo}")
+        log("Merging PR #{pr_link(pr)} in #{@repo}")
 
         @client.merge_pull_request(
           repo_hash,
@@ -197,7 +201,7 @@ class GithubPrAutoMerger < CommandKit::Command
     end
 
     def log_merged_pr(pr)
-      puts("Merged PR ##{pr.number} in #{@repo} - #{pr.title}".green)
+      puts("Merged PR #{pr_link(pr)} in #{@repo} - #{pr.title}".green)
     end
   end
 
@@ -224,7 +228,7 @@ class GithubPrAutoMerger < CommandKit::Command
 
         # There are no actions yet.
         if unskipped_statuses_and_conclusions.empty?
-          puts("No GitHub Actions found for PR ##{@pr.number} in #{@repo}".yellow)
+          puts("No GitHub Actions found for PR #{pr_link(@pr)} in #{@repo}".yellow)
           break false
         end
 
@@ -232,7 +236,7 @@ class GithubPrAutoMerger < CommandKit::Command
         if unskipped_statuses_and_conclusions.all?('success')
           break true
         elsif unskipped_statuses_and_conclusions.include?('failure')
-          puts("Failing GitHub Actions for PR ##{@pr.number} in #{@repo} - #{@pr.title}".red)
+          puts("Failing GitHub Actions for PR #{pr_link(@pr)} in #{@repo} - #{@pr.title}".red)
           break false
         end
 

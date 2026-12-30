@@ -11,8 +11,6 @@
 #   except for files starting with "utils/":
 #     mrg "require 'slop'" options -e utils/
 
-# load("#{Dir.home}/code/dotfiles/utils/ruby/debug.rb")
-
 require_relative "#{Dir.home}/code/dotfiles/utils/ruby/command_line_program.rb"
 require_relative "#{Dir.home}/code/dotfiles/utils/ruby/string_patches.rb"
 

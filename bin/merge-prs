@@ -9,7 +9,9 @@
 # might arise as a result of deployment, etc.)
 #
 # PRs that bump a major version (or whose version change can't be determined
-# from the title) are not merged, so that they can be reviewed manually.
+# from the title) are not merged, so that they can be reviewed manually. PRs that
+# bump from one commit SHA to another are an exception: they have no version
+# numbers to compare, so they are merged if their checks pass.
 
 require 'bundler/setup'
 require 'dotenv/load'
@@ -102,6 +104,9 @@ class GithubPrAutoMerger < CommandKit::Command
     # "Bump foo from v1.2.3-alpine to v2.0.0-alpine in /some_directory".
     VERSION_CHANGE_REGEX = /\bfrom\s+v?(\d+)\S*\s+to\s+v?(\d+)/i
 
+    # Matches titles like "Bump foo from `7610ec7` to `8637385`".
+    COMMIT_SHA_CHANGE_REGEX = /\bfrom\s+`\h{7,40}`\s+to\s+`\h{7,40}`/i
+
     def initialize(repo, client)
       @repo = repo
       @client = client
@@ -164,12 +169,17 @@ class GithubPrAutoMerger < CommandKit::Command
 
     # Returns nil if the PR doesn't need manual review.
     def manual_review_reason(pr)
-      old_major, new_major = pr.title.match(VERSION_CHANGE_REGEX)&.captures
+      # Commit SHA bumps have no version numbers to compare.
+      if pr.title.match?(COMMIT_SHA_CHANGE_REGEX)
+        nil
+      else
+        old_major, new_major = pr.title.match(VERSION_CHANGE_REGEX)&.captures
 
-      if old_major.nil?
-        'could not determine the version change from the title'
-      elsif Integer(old_major, 10) != Integer(new_major, 10)
-        "major version bump (#{old_major} -> #{new_major})"
+        if old_major.nil?
+          'could not determine the version change from the title'
+        elsif Integer(old_major, 10) != Integer(new_major, 10)
+          "major version bump (#{old_major} -> #{new_major})"
+        end
       end
     end
 
